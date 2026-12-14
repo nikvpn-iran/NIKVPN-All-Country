@@ -1,0 +1,11 @@
+/dist/
+/nikvpn
+/.local/
+*.key
+*.pem
+*.log
+*.deb
+*.config
+state.json
+__pycache__/
+.env

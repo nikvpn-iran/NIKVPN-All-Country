@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>NIKVPN-All Country | مدیریت خروجی‌ها</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="logo" viewBox="0 0 40 40">
+      <path fill="currentColor" stroke="none" d="M2 34 9 6h7l10 15 4-15h8l-7 28h-7L14 19l-4 15Z"/>
+    </symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v8a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/></symbol>
+    <symbol id="logout" viewBox="0 0 24 24"><path d="M14 8V4H4v16h10v-4m-4-4h11m-4-4 4 4-4 4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="m9 15 6-6M8 11l-3 3a4 4 0 0 0 6 6l3-3m2-4 3-3a4 4 0 0 0-6-6l-3 3"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <div class="brand" dir="ltr"><svg aria-hidden="true"><use href="#logo"/></svg>NIKVPN <span>All Country</span></div>
+      <button id="signout" class="plain" hidden><svg aria-hidden="true"><use href="#logout"/></svg>خروج</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="gate">
+      <form id="login" class="box" autocomplete="off">
+        <svg class="globe" aria-hidden="true" viewBox="0 0 220 123">
+          <g transform="translate(110 61) rotate(24)">
+            <circle r="55"/><ellipse rx="30" ry="55"/><path d="M-55 0H55M0-55V55M-46-30Q0-17 46-30M-46 30Q0 17 46 30"/>
+          </g>
+          <path class="orbit" d="M58 46C-56 136 111 123 188 46Q216 15 162 26"/>
+          <circle class="node" cx="38" cy="97" r="4"/><circle class="node" cx="165" cy="65" r="4"/>
+        </svg>
+        <h1>ورود به پنل مدیریت</h1>
+        <p>کلید مدیریت را از سرور کپی کنید و اینجا وارد کنید.</p>
+        <label for="key">کلید مدیریت</label>
+        <input id="key" dir="ltr" type="password" required autocomplete="off" spellcheck="false" maxlength="512" autofocus>
+        <p id="login-error" class="danger" role="alert" hidden></p>
+        <button class="primary" type="submit">ورود به پنل</button>
+      </form>
+      <noscript>برای ورود، جاوااسکریپت مرورگر را فعال کنید.</noscript>
+    </section>
+
+    <section id="dashboard" hidden>
+      <div class="heading">
+        <div><h1>مدیریت خروجی‌ها</h1><p class="endpoint"><bdi id="endpoint" dir="ltr"></bdi><span id="mode"></span></p></div>
+        <button id="reload"><svg aria-hidden="true"><use href="#refresh"/></svg>تازه‌سازی</button>
+      </div>
+      <p id="offline" class="warning" role="alert" hidden></p>
+      <div class="overview">
+        <section class="box subscription">
+          <h2><svg aria-hidden="true"><use href="#link"/></svg>اشتراک شخصی</h2>
+          <p id="included"></p>
+          <div class="inline">
+            <input id="subscription" dir="ltr" aria-label="لینک اشتراک" type="password" autocomplete="off" readonly>
+            <button id="copy-sub" class="primary"><svg aria-hidden="true"><use href="#copy"/></svg>کپی لینک</button>
+          </div>
+          <div class="sub-actions">
+            <button id="reveal" class="plain" aria-pressed="false">نمایش لینک</button>
+            <button id="rotate" class="plain">تعویض کلیدها</button>
+          </div>
+        </section>
+        <section class="box capacity">
+          <h2><svg aria-hidden="true"><use href="#pulse"/></svg>ظرفیت اجرا</h2>
+          <div class="limit"><strong id="in-use"></strong>خروجی هم‌زمان</div>
+          <progress id="capacity" aria-label="تعداد خروجی‌های در حال اجرا"></progress>
+          <p id="policy"></p>
+        </section>
+      </div>
+      <details class="box template" id="template">
+        <summary>الگوی اتصال <bdi dir="ltr">VLESS</bdi> <span id="template-summary" dir="auto"></span></summary>
+        <p>این مرحله اختیاری است. از لینک <bdi dir="ltr">VLESS + WS + TLS</bdi> فقط آدرس اتصال و اثر انگشت مرورگر کپی می‌شوند. مقدار <bdi dir="ltr">SNI</bdi> باید با دامنهٔ این سرور یکسان باشد. این ابزار شناسه، پورت و مسیر خودش را به کار می‌برد.</p>
+        <form id="set-template" class="inline" autocomplete="off">
+          <input id="uri" dir="ltr" type="password" placeholder="vless://…" aria-label="لینک الگو" required autocomplete="off" spellcheck="false">
+          <button type="submit">ذخیرهٔ الگو</button>
+          <button id="clear-template" type="button" class="plain" hidden>حذف الگو</button>
+        </form>
+      </details>
+      <section class="box routes">
+        <h2>خروجی‌های کشورها <span id="count"></span></h2>
+        <form id="add" class="inline">
+          <label>سرویس<select id="service" required><option value="psiphon">سایفون</option><option value="tor">تور</option></select></label>
+          <label>کشور<select id="country" required></select></label>
+          <button class="primary" type="submit"><svg aria-hidden="true"><use href="#plus"/></svg>افزودن خروجی</button>
+        </form>
+        <p id="empty">هنوز خروجی ندارید. برای شروع، سرویس و کشور را انتخاب کنید.</p>
+        <ul id="list"></ul>
+      </section>
+    </section>
+  </main>
+  <template id="route">
+    <li>
+      <div class="row">
+        <div class="identity"><span class="flag" aria-hidden="true"></span><div><strong class="name"></strong><small dir="ltr" class="meta"></small></div></div>
+        <div class="health"><span class="status"></span><small class="connections"></small></div>
+        <div class="actions">
+          <button class="toggle" role="switch"><span></span></button>
+          <button class="test"><svg aria-hidden="true"><use href="#pulse"/></svg><span>تست</span></button>
+          <button class="copy"><svg aria-hidden="true"><use href="#copy"/></svg>کپی کانفیگ</button>
+          <button class="remove plain" title="حذف خروجی" aria-label="حذف خروجی"><svg aria-hidden="true"><use href="#trash"/></svg></button>
+        </div>
+      </div>
+      <div class="error danger" dir="auto" hidden></div>
+      <div class="result" role="status" hidden></div>
+    </li>
+  </template>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
