@@ -24,6 +24,7 @@ import (
 type settings struct {
 	domain, listen, mode, cert, key, data string
 	admin, port, proxyPort, limit, idle   int
+	publicPanel                           bool
 	engines                               exits.Options
 }
 
@@ -36,6 +37,7 @@ func parseFlags() settings {
 	flag.IntVar(&c.port, "port", 8443, "public HTTPS port advertised to clients")
 	flag.IntVar(&c.proxyPort, "proxy-port", 39101, "local HTTP port in proxy mode")
 	flag.IntVar(&c.admin, "admin-port", 39100, "local admin port")
+	flag.BoolVar(&c.publicPanel, "public-panel", false, "also serve /panel/ on the direct HTTPS listener")
 	flag.StringVar(&c.cert, "cert", "", "certificate chain (PEM)")
 	flag.StringVar(&c.key, "key", "", "private key (PEM)")
 	flag.StringVar(&c.data, "data", "/var/lib/nikvpn", "private state directory")
@@ -60,6 +62,9 @@ func (c settings) binding() (string, error) {
 	ip, p := c.listen, c.port
 	switch c.mode {
 	case "proxy":
+		if c.publicPanel {
+			return "", errors.New("-public-panel requires direct TLS mode")
+		}
 		ip, p = "127.0.0.1", c.proxyPort
 	case "tls":
 		if c.cert == "" || c.key == "" {
@@ -108,8 +113,9 @@ func run(c settings) error {
 	if err = a.load(); err != nil {
 		return err
 	}
-	admin := &http.Server{Handler: a.admin(), ReadTimeout: 10 * time.Second, WriteTimeout: 170 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10}
-	public := &http.Server{Handler: http.HandlerFunc(a.public), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 40 * time.Second, MaxHeaderBytes: 16 << 10}
+	panel := a.panel()
+	admin := &http.Server{Handler: localAdmin(panel), ReadTimeout: 10 * time.Second, WriteTimeout: 170 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16 << 10}
+	public := &http.Server{Handler: a.publicHandler(panel), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 40 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if tc != nil {

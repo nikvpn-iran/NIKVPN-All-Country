@@ -5,13 +5,14 @@ umask 022
 
 # A small Ubuntu installer for the NIKVPN-All Country release.
 NIKVPN_REPO="${NIKVPN_REPO:-nikvpn-iran/NIKVPN-All-Country}"
-VERSION="${NIKVPN_VERSION:-v0.1.0}"
+VERSION="${NIKVPN_VERSION:-v0.2.0}"
 DOMAIN=""
 MODE="tls"
 LISTEN="0.0.0.0"
 PUBLIC_PORT="8443"
 PROXY_PORT="39101"
 ADMIN_PORT="39100"
+PUBLIC_PANEL=0
 MAX_RUNNING="1"
 IDLE_MINUTES="5"
 CERT=""
@@ -42,13 +43,15 @@ Behind an existing TLS reverse proxy on port 443:
   install.sh --mode proxy --domain vpn.example.com --public-port 443
 
 Options:
-  --version TAG             release tag (default v0.1.0)
+  --version TAG             release tag (default v0.2.0)
   --domain HOSTNAME         public hostname in connection links
   --mode tls|proxy          direct TLS (default) or loopback HTTP
   --listen IP               TLS bind IP (default 0.0.0.0)
   --public-port PORT        public client port (default 8443)
   --proxy-port PORT          loopback reverse-proxy port (default 39101)
   --admin-port PORT          loopback-only panel port (default 39100)
+  --public-panel             enable /panel/ on the existing direct HTTPS port
+  --local-panel              restrict management to loopback (default on first install)
   --max-running COUNT        simultaneous exits (default 1)
   --idle-minutes COUNT       idle shutdown (default 5)
   --cert FILE --key FILE     certificate and key for direct TLS
@@ -62,6 +65,7 @@ EOF
 }
 
 parse_args() {
+  local panel_option=""
   while (($#)); do
     case "$1" in
       --version) (($# >= 2)) || die '--version needs a value'; VERSION=$2; shift 2 ;;
@@ -71,6 +75,11 @@ parse_args() {
       --public-port) (($# >= 2)) || die '--public-port needs a value'; PUBLIC_PORT=$2; shift 2 ;;
       --proxy-port) (($# >= 2)) || die '--proxy-port needs a value'; PROXY_PORT=$2; shift 2 ;;
       --admin-port) (($# >= 2)) || die '--admin-port needs a value'; ADMIN_PORT=$2; shift 2 ;;
+      --public-panel|--local-panel)
+        [[ -z "$panel_option" || "$panel_option" == "$1" ]] || die 'choose either --public-panel or --local-panel'
+        panel_option=$1
+        if [[ "$1" == --public-panel ]]; then PUBLIC_PANEL=1; else PUBLIC_PANEL=0; fi
+        shift ;;
       --max-running) (($# >= 2)) || die '--max-running needs a value'; MAX_RUNNING=$2; shift 2 ;;
       --idle-minutes) (($# >= 2)) || die '--idle-minutes needs a value'; IDLE_MINUTES=$2; shift 2 ;;
       --cert) (($# >= 2)) || die '--cert needs a value'; CERT=$2; shift 2 ;;
@@ -84,6 +93,8 @@ parse_args() {
 }
 
 load_config() {
+  # Older installations have no panel setting. Only config or a CLI flag can opt in.
+  local NIKVPN_PUBLIC_PANEL=0
   [[ -e "$CONFIG_FILE" ]] || return 0
   [[ -f "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]] || die "unexpected config file at $CONFIG_FILE"
   [[ "$(stat -c '%u:%a' "$CONFIG_FILE")" == 0:640 ]] || die "unsafe owner or permissions on $CONFIG_FILE"
@@ -96,6 +107,7 @@ load_config() {
   PUBLIC_PORT="${NIKVPN_PUBLIC_PORT:-$PUBLIC_PORT}"
   PROXY_PORT="${NIKVPN_PROXY_PORT:-$PROXY_PORT}"
   ADMIN_PORT="${NIKVPN_ADMIN_PORT:-$ADMIN_PORT}"
+  PUBLIC_PANEL="$NIKVPN_PUBLIC_PANEL"
   MAX_RUNNING="${NIKVPN_MAX_RUNNING:-$MAX_RUNNING}"
   IDLE_MINUTES="${NIKVPN_IDLE_MINUTES:-$IDLE_MINUTES}"
   # On renewal, the source certificate can be supplied again with --cert/--key.
@@ -106,9 +118,14 @@ load_config() {
 
 is_uint() { [[ "$1" =~ ^[0-9]+$ ]]; }
 validate_config() {
-  [[ "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]] || die 'invalid release tag'
+  [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die 'invalid release tag'
   [[ "$MODE" == tls || "$MODE" == proxy ]] || die '--mode must be tls or proxy'
-  [[ -n "$DOMAIN" && ${#DOMAIN} -le 253 && "$DOMAIN" != *' '* && "$DOMAIN" != */* ]] || die 'provide a valid --domain hostname'
+  [[ "$PUBLIC_PANEL" == 0 || "$PUBLIC_PANEL" == 1 ]] || die 'invalid panel setting'
+  if [[ "$PUBLIC_PANEL" == 1 ]]; then
+    [[ "$MODE" == tls ]] || die '--public-panel requires direct TLS. Use --local-panel in proxy mode.'
+    [[ "$VERSION" != v0.1.0 ]] || die '--public-panel requires v0.2.0 or newer'
+  fi
+  [[ "$DOMAIN" =~ ^[a-zA-Z0-9.-]+$ && ${#DOMAIN} -le 253 ]] || die 'provide a valid --domain hostname'
   for value in "$PUBLIC_PORT" "$PROXY_PORT" "$ADMIN_PORT" "$MAX_RUNNING" "$IDLE_MINUTES"; do
     is_uint "$value" || die 'port and limit options must be positive integers'
   done
@@ -119,6 +136,7 @@ validate_config() {
   (( 10#$MAX_RUNNING >= 1 && 10#$MAX_RUNNING <= 16 )) || die 'max-running must be between 1 and 16'
   (( 10#$IDLE_MINUTES >= 1 && 10#$IDLE_MINUTES <= 1440 )) || die 'idle-minutes must be between 1 and 1440'
   if [[ "$MODE" == tls ]]; then
+    (( 10#$PUBLIC_PORT >= 1024 && 10#$PUBLIC_PORT != 10#$ADMIN_PORT )) || die 'direct TLS needs a port above 1023 distinct from the admin port'
     [[ -n "$CERT" && -n "$KEY" ]] || die 'TLS mode requires --cert and --key'
     [[ -r "$CERT" && -r "$KEY" ]] || die 'certificate or private key is not readable'
   fi
@@ -183,16 +201,14 @@ install_release() {
 
 install_tls() {
   [[ "$MODE" == tls ]] || return 0
-  openssl x509 -in "$CERT" -noout >/dev/null || die 'invalid PEM certificate'
-  openssl pkey -in "$KEY" -noout >/dev/null 2>&1 || die 'invalid PEM private key'
-  if [[ "$DOMAIN" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
-    openssl x509 -in "$CERT" -noout -checkip "$DOMAIN" >/dev/null || die 'certificate does not match the configured IP address'
-  else
-    openssl x509 -in "$CERT" -noout -checkhost "$DOMAIN" >/dev/null || die 'certificate does not match the configured domain'
-  fi
-  local cert_key key_key
+  local cert_key key_key name_option=-verify_hostname
+  if [[ "$DOMAIN" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then name_option=-verify_ip; fi
+  # Check the name and dates even for private CAs. Browser trust is separate.
+  openssl verify -partial_chain -trusted "$CERT" "$name_option" "$DOMAIN" "$CERT" >/dev/null ||
+    die 'check the PEM certificate, its validity dates and the configured domain or IP'
+  openssl pkey -in "$KEY" -passin pass: -noout >/dev/null 2>&1 || die 'invalid or encrypted PEM private key'
   cert_key=$(openssl x509 -in "$CERT" -pubkey -noout | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum | awk '{print $1}')
-  key_key=$(openssl pkey -in "$KEY" -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')
+  key_key=$(openssl pkey -in "$KEY" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum | awk '{print $1}')
   [[ -n "$cert_key" && "$cert_key" == "$key_key" ]] || die 'certificate and private key do not match'
   install -d -o root -g nikvpn -m 0750 "$TLS_DIR"
   install -o root -g nikvpn -m 0640 "$CERT" "$TLS_DIR/fullchain.pem.tmp"
@@ -211,6 +227,7 @@ write_config() {
     printf 'NIKVPN_PUBLIC_PORT=%q\n' "$PUBLIC_PORT"
     printf 'NIKVPN_PROXY_PORT=%q\n' "$PROXY_PORT"
     printf 'NIKVPN_ADMIN_PORT=%q\n' "$ADMIN_PORT"
+    printf 'NIKVPN_PUBLIC_PANEL=%q\n' "$PUBLIC_PANEL"
     printf 'NIKVPN_MAX_RUNNING=%q\n' "$MAX_RUNNING"
     printf 'NIKVPN_IDLE_MINUTES=%q\n' "$IDLE_MINUTES"
     if [[ "$MODE" == tls ]]; then
@@ -241,6 +258,7 @@ args=(
   -psiphon-config /opt/nikvpn/current/psiphon.config
 )
 if [[ "$NIKVPN_MODE" == tls ]]; then args+=( -cert "$NIKVPN_CERT" -key "$NIKVPN_KEY" ); fi
+if [[ "${NIKVPN_PUBLIC_PANEL:-0}" == 1 ]]; then args+=( -public-panel ); fi
 exec /opt/nikvpn/current/nikvpn "${args[@]}"
 EOF
   chown root:root "$START_FILE"
@@ -285,7 +303,8 @@ EOF
   chmod 0644 "$UNIT_FILE"
 }
 
-main() {
+# Keep the temporary directory in scope until the EXIT trap runs.
+main() (
   for arg in "$@"; do
     if [[ "$arg" == --help || "$arg" == -h ]]; then usage; exit 0; fi
   done
@@ -296,27 +315,32 @@ main() {
   load_config
   parse_args "$@"
   validate_config
-  install_prerequisites
 
-  local tmp arch asset
-  tmp=$(mktemp -d /tmp/nikvpn-install.XXXXXXXX)
-  trap 'rm -rf -- "$tmp"' EXIT
-  arch=$(dpkg --print-architecture)
-  case "$arch" in amd64|arm64) asset="nikvpn-linux-$arch.tar.gz" ;; *) die "unsupported architecture $arch" ;; esac
+  local tmp="" arch asset version_dir="$ROOT_DIR/releases/$VERSION"
+  if [[ -L "$ROOT_DIR/current" && "$ROOT_DIR/current" -ef "$version_dir" && -x "$version_dir/nikvpn" ]]; then
+    log "Reconfiguring installed $VERSION without downloading it again"
+  else
+    [[ ! -e "$version_dir" && ! -L "$version_dir" ]] || die "release already exists at $version_dir, choose a new --version"
+    install_prerequisites
+    tmp=$(mktemp -d /tmp/nikvpn-install.XXXXXXXX)
+    trap 'rm -rf -- "$tmp"' EXIT
+    arch=$(dpkg --print-architecture)
+    case "$arch" in amd64|arm64) asset="nikvpn-linux-$arch.tar.gz" ;; *) die "unsupported architecture $arch" ;; esac
+    fetch_release "$tmp" "$asset"
+    stage_release_engines "$tmp"
+  fi
 
   install -d -o root -g root -m 0755 "$CONFIG_DIR"
-  fetch_release "$tmp" "$asset"
-  stage_release_engines "$tmp"
   install_account
   install_tls
-  install_release "$tmp"
+  if [[ -n "$tmp" ]]; then install_release "$tmp"; fi
   write_config
   write_start_file
   write_unit
   systemctl daemon-reload
   if [[ "$NO_START" == 1 ]]; then
     systemctl enable nikvpn.service >/dev/null
-    log 'Installed and enabled. The service was not started (--no-start).'
+    log 'Installed and enabled. Changes take effect on the next service start or restart (--no-start).'
   else
     log 'Enabling and starting the NIKVPN service'
     systemctl enable nikvpn.service
@@ -333,8 +357,13 @@ main() {
   fi
   printf '\nInstalled version %s. Public port %s, admin on 127.0.0.1:%s.\n' "$VERSION" "$PUBLIC_PORT" "$ADMIN_PORT"
   printf 'Panel key on server: sudo cat %s/admin.key\n' "$DATA_DIR"
-  printf 'SSH panel tunnel: ssh -L 127.0.0.1:%s:127.0.0.1:%s USER@SERVER\n' "$ADMIN_PORT" "$ADMIN_PORT"
-  printf 'Then open http://127.0.0.1:%s/ in your computer browser.\n' "$ADMIN_PORT"
+  if [[ "$PUBLIC_PANEL" == 1 ]]; then
+    printf 'Public HTTPS sign-in: https://%s:%s/panel/\n' "$DOMAIN" "$PUBLIC_PORT"
+    printf 'Check the certificate before entering the admin key. Keep the local admin port private.\n'
+  else
+    printf 'SSH panel tunnel: ssh -L 127.0.0.1:%s:127.0.0.1:%s USER@SERVER\n' "$ADMIN_PORT" "$ADMIN_PORT"
+    printf 'Then open http://127.0.0.1:%s/ in your computer browser.\n' "$ADMIN_PORT"
+  fi
   printf 'Logs: sudo journalctl -u nikvpn -f\n'
-}
+)
 main "$@"

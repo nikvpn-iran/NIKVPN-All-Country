@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,33 @@ import (
 
 //go:embed web/*
 var assets embed.FS
+
+func (a *app) publicHandler(panel http.Handler) http.Handler {
+	if !a.cfg.publicPanel || a.cfg.mode != "tls" {
+		return http.HandlerFunc(a.public)
+	}
+	host := net.JoinHostPort(a.cfg.domain, strconv.Itoa(a.cfg.port))
+	remote := http.StripPrefix("/panel", panel)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/panel" && !strings.HasPrefix(r.URL.Path, "/panel/") {
+			a.public(w, r)
+			return
+		}
+		if r.TLS == nil || !strings.EqualFold(r.Host, host) {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/panel" {
+			http.Redirect(w, r, "/panel/", http.StatusPermanentRedirect)
+			return
+		}
+		// Keep the panel's time limits separate from long-lived WebSockets.
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Now().Add(10 * time.Second))
+		rc.SetWriteDeadline(time.Now().Add(170 * time.Second))
+		remote.ServeHTTP(w, r)
+	})
+}
 
 func (a *app) public(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
@@ -90,14 +118,8 @@ func (a *app) state() map[string]any {
 	}
 	return map[string]any{"domain": a.cfg.domain, "port": a.cfg.port, "adminPort": a.cfg.admin, "mode": a.cfg.mode, "maxRunning": a.cfg.limit, "idleMinutes": a.cfg.idle, "subscription": a.subscription(), "template": template, "countries": regions, "exits": list}
 }
-func (a *app) admin() http.Handler {
-	sub, _ := fs.Sub(assets, "web")
-	web := http.FileServer(http.FS(sub))
+func localAdmin(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			host = r.Host
@@ -106,9 +128,31 @@ func (a *app) admin() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		panel.ServeHTTP(w, r)
+	})
+}
+
+func (a *app) panel() http.Handler {
+	sub, _ := fs.Sub(assets, "web")
+	web := http.FileServer(http.FS(sub))
+	protect := http.NewCrossOriginProtection()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
+		if protect.Check(r) != nil {
+			problem(w, http.StatusForbidden, "مبدأ درخواست معتبر نیست.")
+			return
+		}
 		action, api := strings.CutPrefix(r.URL.Path, "/api/")
 		if !api {
-			web.ServeHTTP(w, r)
+			switch r.URL.Path {
+			case "/", "/index.html", "/style.css", "/app.js":
+				web.ServeHTTP(w, r)
+			default:
+				http.NotFound(w, r)
+			}
 			return
 		}
 		if !same(r.Header.Get("Authorization"), "Bearer "+a.adminKey) {

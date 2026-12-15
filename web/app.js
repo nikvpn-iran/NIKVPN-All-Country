@@ -41,7 +41,7 @@ async function api(action, body) {
   options.signal = controller.signal;
   const timer = setTimeout(() => controller.abort(), action === 'test' ? 180000 : 15000);
   try {
-    const res = await fetch('/api/' + action, options);
+    const res = await fetch('api/' + action, options);
     if (res.status === 401 || res.status === 403) {
       if (state) location.reload();
       throw new Error('کلید مدیریت پذیرفته نشد. کلید را بررسی کنید.');
